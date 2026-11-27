@@ -59,7 +59,7 @@ paper/                      paper.pdf, LaTeX source, figures
 ## Quick start
 
 ```bash
-git clone <this-repo-url> && cd cafedavg-study
+git clone https://github.com/zainjadoon07/CAfedavg-study.git && cd CAfedavg-study
 pip install -r requirements.txt
 ```
 
