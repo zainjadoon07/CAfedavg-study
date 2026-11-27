@@ -1,0 +1,390 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+% Standard IEEE conference template packages
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\newcommand{\pp}{\,pp}          % percentage points
+\newcommand{\caq}{CA-Q}          % quality-only competency weighting
+
+\begin{document}
+
+\title{When Does Competency-Aware Aggregation Help? A~Pre-Registered Diagnostic Study of Client Weighting in Federated Interview-Answer Scoring}
+
+\author{
+\IEEEauthorblockN{Zain Ul Abideen}
+\IEEEauthorblockA{\textit{Department of Computer Science} \\
+\textit{FAST-NUCES}\\
+Islamabad, Pakistan}
+}
+
+\maketitle
+
+\begin{abstract}
+Competency-aware aggregation, which weights federated clients by how well their updates perform on server-held data, is an appealing defence against low-quality annotation in cross-silo learning. We study CA-FedAvg, which weights client $k$ by $n_k(\alpha_k\beta_k)^p$, where $\alpha_k$ is accuracy on a server anchor set and $\beta_k$ is robustness to input perturbation, for federated scoring of interview answers across IT, HR and Business silos. After finding that a preliminary benchmark leaked test questions into training, we build a leak-controlled protocol with family-disjoint splits and out-of-distribution and length-matched test sets. Across 3{,}740 runs (two frozen encoders, ten seeds, label noise on small, medium and dominant clients), $\alpha$ reliably identifies noisy clients, but $\beta$ stays between 0.97 and 1.00 for every client, and the sample-count factor keeps a noisy dominant client's weight at 0.75. CA-FedAvg therefore improves on FedAvg by 2.2--4.6 points under 50\% noise on the dominant client, yet trails the coordinate-wise median by about 10 points. In a pre-registered follow-up on fresh seeds (1{,}600 runs), a count-free variant weighting by $\alpha_k^2$ improves on FedAvg by 11.7--16.1 points and matches the median. However, an equal-weighting control reaches almost the same accuracy (differences of $-0.13$ and $+0.35$ points), showing that most of the gain comes from removing count weighting rather than from competency scoring. Competency adds measurable value mainly when equal weighting would over-weight a noisy client. We release code, per-example predictions and verification scripts.
+\end{abstract}
+
+\begin{IEEEkeywords}
+federated learning, robust aggregation, label noise, client weighting, automated answer scoring, pre-registration, reproducibility
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+%=====================================================================
+Automated scoring of interview answers could help organisations assess candidates consistently across technical and behavioural domains~\cite{ke2019aes}. The answers and the rubrics used to score them are sensitive, and each organisation typically holds data from only one domain. Cross-silo federated learning (FL)~\cite{mcmahan2017fedavg,kairouz2021advances,li2020challenges} lets such silos train a shared model by exchanging model parameters instead of raw text. Standard Federated Averaging (FedAvg)~\cite{mcmahan2017fedavg}, however, weights each client by its sample count $n_k$, implicitly assuming that every silo annotates equally well. When one organisation's labels are inconsistent, FedAvg passes the damage on to every participant in proportion to that organisation's size.
+
+A natural remedy is to weight clients by measured \emph{competency}. Our earlier system, FedInterviewAI, proposed Competency-Aware FedAvg (CA-FedAvg), which multiplies $n_k$ by $(\alpha_k\beta_k)^p$. Here $\alpha_k$ is the accuracy of client $k$'s update on a labelled server anchor set, and $\beta_k$ is the retention of that accuracy under input perturbation. The idea is closely related to validation-based robust aggregation such as Zeno~\cite{xie2019zeno} and FLTrust~\cite{cao2021fltrust}, and to noisy-client re-weighting~\cite{tuor2021noisy}. Its value, though, depends on whether the score actually tracks annotation quality and on how it interacts with sample counts.
+
+This paper reports what happened when we evaluated CA-FedAvg rigorously. A preliminary evaluation appeared to show large gains, but an audit revealed that 1{,}049 of its 1{,}500 test questions also appeared in client training data. It also showed that a two-threshold word-count rule (72.93\%) outperformed the fine-tuned models (65--66\%), and that the reported seed variance came from resampling the predictions of a single trained model. We discarded those results and built a leak-controlled protocol. We then ran a large controlled study, diagnosed the algorithm's behaviour, and pre-registered~\cite{nosek2018prereg} a follow-up before running it. Our contributions are:
+\begin{enumerate}
+\item \textbf{A leak-controlled federated benchmark} for three-way interview-answer scoring. Question families are kept disjoint across partitions, and the benchmark includes in-distribution, out-of-distribution (OOD) and length-matched test sets designed to expose shortcut learning~\cite{geirhos2020shortcut,gururangan2018artifacts}.
+\item \textbf{A controlled comparison} of CA-FedAvg with seven baseline aggregation rules and three non-federated references: 3{,}740 runs over two encoders, ten seeds and 17 client and noise configurations. Initialisation and data order are shared across methods, and every metric was recomputed from saved per-example predictions.
+\item \textbf{A diagnosis.} The anchor-accuracy term $\alpha$ detects noisy clients, but the robustness term $\beta$ carries no signal under label-preserving surface perturbations. The $n_k$ factor also keeps a noisy majority client in control of the global model.
+\item \textbf{A pre-registered test of a corrected rule} on fresh seeds (1{,}600 runs). The test includes an equal-weighting control, which shows that the large gain of the corrected rule comes mainly from removing count weighting, a confound that FL evaluations without such a control would miss.
+\end{enumerate}
+We do not claim a new state-of-the-art aggregator. We aim to characterise precisely when competency-aware weighting helps, and to report the negative findings with the same care as the positive ones.
+
+%=====================================================================
+\section{Related Work}
+%=====================================================================
+\textbf{Heterogeneous FL.} FedAvg~\cite{mcmahan2017fedavg} averages client models in proportion to $n_k$. Its degradation under non-IID data is well documented~\cite{zhao2018noniid,hsu2019measuring}, and remedies include proximal regularisation (FedProx~\cite{li2020fedprox}), control variates (SCAFFOLD~\cite{karimireddy2020scaffold}) and normalised averaging (FedNova~\cite{wang2020fednova}). Agnostic FL~\cite{mohri2019agnostic} and $q$-FFL~\cite{li2020qffl} observe that the sample-proportional mixture need not match the distribution on which the model is judged. Our equal-weighting control makes this observation concrete for client re-weighting.
+
+\textbf{Robust aggregation.} Byzantine-robust rules bound the influence of arbitrary updates: Krum and Multi-Krum~\cite{blanchard2017krum}, and the coordinate-wise median and trimmed mean~\cite{yin2018byzantine}. Their limitations against adaptive attacks are known~\cite{fang2020local}. Validation-based schemes use server data: Zeno~\cite{xie2019zeno} scores updates by their loss decrease, and FLTrust~\cite{cao2021fltrust} trains a server update on a small root dataset and weights clients by cosine similarity to it. CA-FedAvg belongs to this family. It differs in combining the server-measured score with $n_k$ and in adding a perturbation-robustness term.
+
+\textbf{FL with noisy labels.} Label noise is common in practice~\cite{song2023noisy}. FL-specific methods filter or re-weight noisy samples or clients~\cite{tuor2021noisy}, or correct labels in several stages~\cite{xu2022fedcorr}. We consider only aggregation-level weighting, which needs no change to client training.
+
+\textbf{FL for NLP and answer scoring.} FedNLP~\cite{lin2022fednlp} benchmarks FL for text tasks. Automated scoring has a long history~\cite{ke2019aes}, and hiring applications raise documented fairness concerns~\cite{raghavan2020hiring}. We use frozen pre-trained encoders~\cite{sanh2019distilbert,wang2020minilm,reimers2019sbert,devlin2019bert}.
+
+\textbf{Evaluation integrity.} Data leakage is a major source of irreproducible ML results~\cite{kapoor2023leakage}. Shortcut cues such as answer length can masquerade as understanding~\cite{geirhos2020shortcut,gururangan2018artifacts}, and reliable comparisons need variance from independent training runs~\cite{bouthillier2021variance}. Our protocol and statistical design follow these lessons.
+
+%=====================================================================
+\section{Method}
+%=====================================================================
+\subsection{Problem Setting}
+$K$ clients hold private labelled sets $\mathcal{D}_k$ of size $n_k$, with $N=\sum_k n_k$. Each example is a (question, answer) pair with a label $y\in\{0,1,2\}$ (Poor, Average, Excellent). The server holds a small labelled anchor set $\mathcal{D}_s$ and a label-preserving perturbed copy $\tilde{\mathcal{D}}_s$. It also stores no client data. In round $t$, every client starts from the global parameters $w^t$, trains locally to obtain $w_k^{t}$, and returns it. The server forms
+\begin{equation}
+w^{t+1}=\sum_{k=1}^{K}\phi_k^t\,w_k^t,\qquad \sum_k\phi_k^t=1,
+\label{eq:agg}
+\end{equation}
+for weighted rules, or applies a robust rule directly to $\{w_k^t\}$.
+
+\subsection{CA-FedAvg}
+For each returned model, the server computes the anchor accuracy $\alpha_k=\mathrm{Acc}(w_k^t;\mathcal{D}_s)$ and the perturbed accuracy $\tilde\alpha_k=\mathrm{Acc}(w_k^t;\tilde{\mathcal{D}}_s)$. The robustness score is the relative retention
+\begin{equation}
+\beta_k=\mathrm{clip}\!\left(1-\frac{|\alpha_k-\tilde\alpha_k|}{\max(\alpha_k,\epsilon)},\,0,\,1\right),
+\label{eq:beta}
+\end{equation}
+with $\epsilon=10^{-8}$. CA-FedAvg sets
+\begin{equation}
+S_k=n_k\,(\alpha_k\beta_k)^p,\qquad \phi_k=S_k\Big/\sum_j S_j,
+\label{eq:ca}
+\end{equation}
+and falls back to $\phi_k=n_k/N$ if $\sum_j S_j=0$. We evaluate $p\in\{1,2,3\}$ (CA-$p$). We also evaluate two ablations: $\alpha$-only ($S_k=n_k\alpha_k$) and $\beta$-only ($S_k=n_k\beta_k$). Algorithm~\ref{alg:ca} summarises one round.
+
+\begin{algorithm}[t]
+\caption{One communication round of competency-aware aggregation}
+\label{alg:ca}
+\begin{algorithmic}[1]
+\REQUIRE global model $w^t$; anchor sets $\mathcal{D}_s,\tilde{\mathcal{D}}_s$; exponent $p$
+\FOR{each client $k=1,\dots,K$ \textbf{in parallel}}
+  \STATE $w_k^t \leftarrow \textsc{LocalTrain}(w^t,\mathcal{D}_k)$ \hfill (one epoch)
+\ENDFOR
+\FOR{each client $k$}
+  \STATE $\alpha_k\leftarrow\mathrm{Acc}(w_k^t;\mathcal{D}_s)$,\; $\tilde\alpha_k\leftarrow\mathrm{Acc}(w_k^t;\tilde{\mathcal{D}}_s)$
+  \STATE $\beta_k\leftarrow$ Eq.~\eqref{eq:beta};\quad $S_k\leftarrow$ Eq.~\eqref{eq:ca} (or a variant in Table~\ref{tab:variants})
+\ENDFOR
+\STATE $\phi_k\leftarrow S_k/\sum_j S_j$ \;(if $\sum_j S_j=0$: $\phi_k\leftarrow n_k/N$)
+\STATE \textbf{return} $w^{t+1}=\sum_k\phi_k w_k^t$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Variants Tested in the Pre-Registered Follow-Up}
+The main study (Section~\ref{sec:results}) motivated three variants and one control, listed in Table~\ref{tab:variants}. Because they were designed after seeing the main study's results, their hypotheses, exponents and conditions were fixed in a written pre-registration before any follow-up run. They were evaluated on seeds never used before.
+
+\begin{table}[t]
+\centering
+\caption{Client-weighting rules compared in the follow-up study. All scores are normalised to sum to one.}
+\label{tab:variants}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Rule & Score $S_k$ & Role \\
+\midrule
+FedAvg & $n_k$ & baseline \\
+Uniform & $1$ & control (equal weights) \\
+CA-FedAvg ($p{=}2$) & $n_k(\alpha_k\beta_k)^2$ & original rule \\
+\caq{} & $\alpha_k^2$ & quality only (primary) \\
+\caq{}8 & $\alpha_k^8$ & sharper quality only \\
+CA-D & $\sqrt{n_k}\,\alpha_k^2$ & count-dampened \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\begin{table}[t]
+\centering
+\caption{Data partitions. Training data are 83.3\% IT, 13.9\% Business and 2.8\% HR. Evaluation sets are domain-balanced.}
+\label{tab:data}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Partition & Sources & Examples \\
+\midrule
+Client training (IT / HR / Business) & 5{,}160 & 34{,}400 / 1{,}160 / 5{,}720 \\
+Anchor score $\mathcal{D}_s$ (server) & 750 & 6{,}000 \\
+Anchor evaluation & 750 & 6{,}000 \\
+Development & 150 & 1{,}200 \\
+Controlled test (primary) & 300 & 2{,}400 \\
+OOD test (same 300 sources) & 300 & 2{,}100 \\
+Length-matched test & subset & 462 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\caption{Clean domain3 results, main study (mean over seeds 42--51; seed SD of controlled accuracy $\le 1.9$\pp{} for every rule). Ctrl = controlled test, F1 = macro-F1 on the controlled test, LM = length-matched test. Bold: best federated rule per column (for DistilBERT OOD and LM, FedProx $\mu{=}0.01$ is best: 53.53, 47.32).}
+\label{tab:clean}
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+& \multicolumn{4}{c}{DistilBERT} & \multicolumn{4}{c}{MiniLM} \\
+\cmidrule(lr){2-5}\cmidrule(l){6-9}
+Method & Ctrl & F1 & OOD & LM & Ctrl & F1 & OOD & LM \\
+\midrule
+Centralised (pooled data) & 82.32 & 80.51 & 57.63 & 51.28 & 72.51 & 71.31 & 55.71 & 48.53 \\
+Server-only ($\mathcal{D}_s$) & 76.97 & 74.66 & 48.68 & 44.00 & 70.25 & 69.70 & 54.82 & 44.91 \\
+Best local silo (IT) & 75.25 & 73.85 & 51.87 & 45.76 & 64.75 & 63.00 & 46.98 & 40.91 \\
+\midrule
+FedAvg & 78.92 & 77.67 & 53.30 & 46.69 & 68.05 & 66.69 & 49.80 & 42.53 \\
+FedProx ($\mu{=}0.01$) & 77.71 & 76.24 & 53.53 & 47.32 & 68.78 & 67.57 & 50.84 & 42.62 \\
+FedProx ($\mu{=}1$) & 75.55 & 74.31 & 43.33 & 36.04 & 67.12 & 66.18 & 46.41 & 36.75 \\
+Coordinate-wise median & \textbf{80.95} & \textbf{79.97} & 50.27 & 45.87 & 72.68 & 72.36 & 53.35 & \textbf{45.65} \\
+FLTrust & 80.48 & 79.47 & 49.95 & 46.23 & \textbf{73.86} & \textbf{73.31} & \textbf{54.51} & 44.76 \\
+CA-FedAvg ($p{=}1$) & 78.76 & 77.49 & 53.16 & 46.52 & 68.01 & 66.67 & 49.80 & 42.60 \\
+CA-FedAvg ($p{=}2$) & 79.00 & 77.75 & 53.32 & 46.75 & 67.98 & 66.63 & 49.76 & 42.64 \\
+CA-FedAvg ($p{=}3$) & 79.02 & 77.78 & 53.26 & 46.62 & 67.93 & 66.57 & 49.69 & 42.62 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Benchmark and Experimental Setup}
+%=====================================================================
+\subsection{Leak-Controlled Data Protocol}
+The source corpus is a cleaned collection of interview questions with reference answers, compiled from public question--answer datasets. Questions were assigned to IT, HR or Business by keyword rules. These assignments are heuristic, not expert-verified. To prevent leakage, sources were grouped into \emph{families}: two sources share a family if their template-normalised questions or their normalised reference answers coincide. Whole families were then allocated to exactly one partition (Table~\ref{tab:data}). Conflicting reference groups were quarantined, and surplus sources were dropped rather than moved to another partition.
+
+Labels are \emph{programmatic proxies}, not human judgements. For each source the controlled regime builds eight answers. Two are labelled \emph{Excellent}: the full reference, and a reformatted copy of it. Three are \emph{Average}: the first half, the first quarter, and the middle half of the reference. Three are \emph{Poor}: a reference answer from a different family in the same domain, a word-scrambled reference, and keyword stuffing from the question. The OOD regime applies different constructions to the same held-out test sources. These are complete answers in plain or upper-case form; long (80\%) or middle-third partial answers; and fluent, truncated or duplicated irrelevant answers. The length-matched set draws equal numbers of each class from every word-count bin of the OOD set (154 per class), which removes answer length as a usable cue.
+
+The perturbed anchor sets $\tilde{\mathcal{D}}_s$ (five seeds) change casing, whitespace and terminal punctuation only, so the labels stay valid. Seed $s$ uses perturbation seed $42+((s-42)\bmod 5)$.
+
+\subsection{Federated Scenarios and Noise Injection}
+\emph{domain3}: three clients (IT, HR, Business) with naturally unequal sizes. \emph{split8}: the IT data are split into six clients by a hash of the family identifier (3{,}976 to 6{,}824 examples each), alongside HR and Business, giving eight clients. Noise is injected into the labels of target clients only, and exactly $\mathrm{round}(r\,n_k)$ labels change. \emph{Symmetric} noise moves a label to a uniformly chosen different class. \emph{Shift} noise maps $y\mapsto(y+1)\bmod 3$. The main study uses domain3 clean and symmetric noise on each client at $r\in\{0.1,0.3,0.5\}$. It also uses split8 clean and 50\% symmetric or shift noise on one, two or three IT clients, for 17 configurations in total. Noise counts were verified in every noisy run.
+
+\subsection{Model and Training}
+To make a large, multi-seed study affordable, we train only a classification head on frozen sentence representations. Each (question, answer) pair is encoded once by \texttt{distilbert-base-uncased}~\cite{sanh2019distilbert} (768-d) or \texttt{all-MiniLM-L6-v2}~\cite{wang2020minilm,reimers2019sbert} (384-d), with at most 128 tokens and mean pooling. Features are standardised using statistics from $\mathcal{D}_s$ only. The head is a two-layer MLP (hidden size 256, GELU, dropout 0.1). Training runs 10 rounds of one local epoch, with AdamW~\cite{loshchilov2019adamw} (learning rate $10^{-3}$, weight decay 0.01) and batch size 256. Each seed fixes one initialisation that all methods share, and local data order is seeded per (seed, round, client), so paired comparisons differ only in the aggregation rule. The final-round model is evaluated; no checkpoint is selected on test data.
+
+\subsection{Baselines and References}
+The aggregation baselines are FedAvg; FedProx~\cite{li2020fedprox} with $\mu\in\{0.01,1\}$; the coordinate-wise median and, for split8, the trimmed mean (one client trimmed per side)~\cite{yin2018byzantine}; Multi-Krum with $f{=}1$~\cite{blanchard2017krum} (split8); and FLTrust~\cite{cao2021fltrust}. FLTrust's server update is one epoch on $\mathcal{D}_s$, using ReLU-cosine trust scores and norm-matched client updates. We also report three non-federated references, each trained for 10 epochs: \emph{centralised} on pooled client data, \emph{local-only} per silo, and \emph{server-only} on $\mathcal{D}_s$. FLTrust and CA-FedAvg both use the same server set.
+
+\subsection{Evaluation and Statistics}
+The primary metric is controlled-test accuracy. We also report macro-F1, OOD and length-matched accuracy. All statistics use ten independently trained seeds: 42--51 for the main study and 52--61 for the follow-up. Comparisons are paired by seed and report the mean difference in percentage points (pp), a 95\% $t$ confidence interval, seed wins and losses, the paired $t$-test, and the Wilcoxon signed-rank test~\cite{wilcoxon1945}. In the main study, Holm correction~\cite{holm1979} is applied across all 990 controlled-test comparisons, which is deliberately conservative. In the follow-up, it is applied to the ten pre-registered primary tests. As integrity checks, all 26{,}900 metric blocks were recomputed from saved predictions with zero mismatches. Every result also records the SHA-256 hash of the code that produced it.
+
+%=====================================================================
+\section{Results}
+\label{sec:results}
+%=====================================================================
+\subsection{Clean Data: Federation Helps, Count Weighting Is Suboptimal}
+Table~\ref{tab:clean} lists the clean domain3 results. On the controlled test, every federated rule beats every single silo. Silos also degrade sharply outside their own domain (Table~\ref{tab:silo}): the IT-only model loses 8.7--11.8\pp{} on HR and Business, and the Business-only model loses 22.9\pp{} on IT. CA-FedAvg is indistinguishable from FedAvg (DistilBERT $+0.07$\pp{}, 95\% CI $[-0.20,0.34]$; MiniLM $-0.06$\pp{}). The count-free rules do better: the median beats CA-FedAvg on all ten DistilBERT seeds ($+1.96$\pp{}), and FLTrust and the median lead by 4.7--5.9\pp{} on MiniLM (Holm $p<0.002$). FedProx with $\mu{=}1$ over-regularises and costs about 10\pp{} OOD accuracy on DistilBERT.
+
+\begin{table}[t]
+\centering
+\caption{Local-only (silo) models, DistilBERT: controlled-test accuracy on each domain's slice. Diagonal = in-domain.}
+\label{tab:silo}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Trained only on & IT & HR & Business \\
+\midrule
+IT & \textbf{82.06} & 70.29 & 73.40 \\
+HR & 68.41 & \textbf{79.55} & 68.01 \\
+Business & 57.15 & 84.42 & \textbf{80.04} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Competency Scoring Detects Noisy Clients; $\beta$ Does Not}
+Table~\ref{tab:alphabeta} reports the final-round competency scores. Label noise lowers the noisy client's $\alpha$ markedly. Under 50\% noise, IT drops from 0.786 to 0.597 and Business from 0.817 to 0.578, while the clean clients are almost unaffected. The resulting down-weighting grows with the noise rate and with $p$. Under 50\% Business noise, the Business weight falls from 0.139 (FedAvg) to 0.106, 0.082 and 0.063 for $p=1,2,3$.
+
+In contrast, $\beta$ stays between 0.97 and 1.00 for every client, clean or noisy. The $\beta$-only ablation therefore reproduces FedAvg's weights (0.834 vs.\ 0.833 for the noisy IT client), and the $\alpha$-only rule behaves like CA-FedAvg with $p{=}1$. The perturbations change only casing, spacing and punctuation, which an uncased encoder largely normalises away. Moreover, robustness to such perturbations measures a property of the inputs rather than the quality of the labels. \textbf{As implemented, $\beta$ contributes no information.}
+
+\begin{table}[t]
+\centering
+\caption{Final-round anchor accuracy $\alpha$ and robustness $\beta$ of each client (DistilBERT, CA-FedAvg $p{=}2$, mean of 10 seeds). The noisy client in each row is marked with *.}
+\label{tab:alphabeta}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+& \multicolumn{2}{c}{IT} & \multicolumn{2}{c}{HR} & \multicolumn{2}{c}{Business} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Condition & $\alpha$ & $\beta$ & $\alpha$ & $\beta$ & $\alpha$ & $\beta$ \\
+\midrule
+Clean & .786 & .994 & .800 & .993 & .817 & .995 \\
+IT 50\% & .597* & .983* & .765 & .981 & .781 & .976 \\
+HR 50\% & .785 & .995 & .716* & .975* & .815 & .995 \\
+Business 50\% & .774 & .995 & .781 & .991 & .578* & .991* \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/fig_it_noise_accuracy.pdf}
+\caption{Controlled-test accuracy as label noise on the dominant IT client increases (follow-up, seeds 52--61; shaded band = $\pm 1$ seed SD). Count-weighted rules (FedAvg, CA-FedAvg) collapse. The count-free \caq{} and the equal-weight control are indistinguishable and track the coordinate-wise median.}
+\label{fig:itcurve}
+\end{figure*}
+
+\subsection{A Noisy Dominant Client Exposes the $n_k$ Factor}
+Noise on HR (2.8\% of the data) changes no weighted rule's accuracy at any rate, because FedAvg already gives HR almost no weight. The informative case is noise on IT, which holds 83\% of the data (Table~\ref{tab:itnoise}). Here CA-FedAvg improves on FedAvg consistently. At 50\% noise, CA-$2$ gains $+4.58$\pp{} on DistilBERT (CI $[2.17,6.99]$, 10/0 seed wins, raw $p=0.002$, not significant after the 990-test Holm correction) and $+2.19$\pp{} on MiniLM (CI $[1.61,2.77]$, 10/0, Holm $p=0.011$). It also more than halves FedAvg's seed SD on DistilBERT (4.08 to 1.56).
+
+Yet at 50\% noise the median and FLTrust are 6--10\pp{} better still, and the median's lead over CA-$2$ is Holm-significant on both encoders. The reason is visible in the weights. Because $S_k$ retains $n_k$, the noisy IT client keeps 0.746 of the total weight under CA-$2$ (0.833 under FedAvg), whereas FLTrust reduces it to 0.071 and the median ignores sample counts altogether.
+
+\begin{table}[t]
+\centering
+\caption{Controlled-test accuracy (\%, mean $\pm$ SD, seeds 42--51) with symmetric label noise on the dominant IT client.}
+\label{tab:itnoise}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{DistilBERT} & \multicolumn{2}{c}{MiniLM} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Method & 30\% & 50\% & 30\% & 50\% \\
+\midrule
+FedAvg & 74.24$\pm$1.75 & 65.10$\pm$4.08 & 63.50$\pm$2.57 & 57.53$\pm$3.01 \\
+FedProx & 76.95$\pm$2.05 & 72.31$\pm$1.31 & 65.09$\pm$2.23 & 61.15$\pm$2.27 \\
+CA-FedAvg $p{=}2$ & 75.20$\pm$1.43 & 69.69$\pm$1.56 & 64.22$\pm$2.52 & 59.72$\pm$2.70 \\
+CA-FedAvg $p{=}3$ & 75.89$\pm$1.35 & 71.60$\pm$1.55 & 64.57$\pm$2.47 & 60.65$\pm$2.81 \\
+FLTrust & 76.89$\pm$1.69 & 75.89$\pm$1.48 & 70.86$\pm$2.40 & 68.92$\pm$1.12 \\
+Median & \textbf{80.81}$\pm$0.66 & \textbf{79.90}$\pm$0.89 & \textbf{71.51}$\pm$1.04 & \textbf{69.95}$\pm$1.01 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table*}[t]
+\centering
+\caption{Pre-registered primary tests (follow-up, seeds 52--61, controlled-test accuracy, domain3). $\Delta$ = \caq{} minus baseline in pp. H1--H3 are one-sided in the stated direction; H4 is two-sided. Holm correction is over all ten tests. Wilcoxon tests agree with every decision.}
+\label{tab:hyp}
+\begin{tabular}{@{}llllrcccl@{}}
+\toprule
+Hyp. & Statement & Encoder & Condition & $\Delta$ (pp) & 95\% CI & Wins/Losses & Holm $p$ & Outcome \\
+\midrule
+H1 & \caq{} $>$ FedAvg & DistilBERT & IT 50\% & $+16.14$ & $[12.73,\,19.54]$ & 10/0 & $<0.001$ & supported \\
+   &                   & MiniLM     & IT 50\% & $+11.74$ & $[9.85,\,13.63]$  & 10/0 & $<0.001$ & supported \\
+H2 & \caq{} $>$ Uniform & DistilBERT & IT 50\% & $-0.13$ & $[-0.81,\,0.55]$ & 5/5 & 0.99 & not supported \\
+   &                    & MiniLM     & IT 50\% & $+0.35$ & $[0.11,\,0.60]$  & 9/1 & 0.036 & supported (small effect) \\
+H3a & \caq{} $\ge$ Median & DistilBERT & IT 50\% & $+0.01$ & $[-0.67,\,0.70]$ & 5/5 & 0.99 & tie \\
+    &                     & MiniLM     & IT 50\% & $+0.17$ & $[-0.44,\,0.78]$ & 6/4 & 0.99 & tie \\
+H3b & \caq{} $\ge$ FLTrust & DistilBERT & IT 50\% & $+3.97$ & $[2.14,\,5.81]$ & 9/1 & 0.003 & supported \\
+    &                      & MiniLM     & IT 50\% & $+0.90$ & $[-0.46,\,2.26]$ & 7/2 & 0.50 & not significant \\
+H4 & \caq{} not worse than Uniform & DistilBERT & clean & $-0.07$ & $[-0.17,\,0.03]$ & 2/7 & 0.78 & no harm detected \\
+   &                               & MiniLM     & clean & $-0.08$ & $[-0.22,\,0.07]$ & 4/6 & 0.99 & no harm detected \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Many Near-Balanced Clients (split8)}
+With eight clients and one to three noisy IT clients, differences shrink. On DistilBERT, all rules except FedProx ($\mu{=}1$) lie within about 3\pp{} of one another, and the median leads FedAvg by 0.4--2.7\pp{}. On MiniLM, FLTrust leads FedAvg by 2.7--5.7\pp{}. On DistilBERT, CA-FedAvg never improves on FedAvg significantly and is Holm-significantly worse in three (rule, configuration) pairs, by 1.1--2.2\pp{} (CA-$2$ and CA-$3$ with one or two noisy IT clients), because down-weighting noisy IT clients also discards IT data. On MiniLM, CA-$3$ improves on FedAvg by $+1.9$\pp{} when three IT clients carry shift noise.
+
+\begin{table*}[t]
+\centering
+\caption{Follow-up study, domain3: controlled-test accuracy (\%, mean $\pm$ SD over seeds 52--61). Bold = highest mean in the row (not a significance claim). Rows other than IT 50\% are secondary analyses.}
+\label{tab:followup}
+\setlength{\tabcolsep}{3pt}
+\footnotesize
+\begin{tabular}{@{}llcccccccc@{}}
+\toprule
+Encoder & Condition & FedAvg & Uniform & Median & FLTrust & CA-FedAvg $p{=}2$ & \caq{} & \caq{}8 & CA-D \\
+\midrule
+\multirow{5}{*}{DistilBERT}
+& Clean        & 79.83$\pm$1.02 & \textbf{82.93}$\pm$0.69 & 81.24$\pm$0.39 & 81.68$\pm$0.68 & 79.94$\pm$1.00 & 82.85$\pm$0.73 & 82.38$\pm$0.58 & 82.02$\pm$0.69 \\
+& HR 50\%      & 79.77$\pm$1.13 & 81.32$\pm$0.64 & 79.34$\pm$0.37 & 79.39$\pm$3.32 & 79.80$\pm$1.02 & 81.61$\pm$0.59 & \textbf{81.97}$\pm$0.88 & 81.57$\pm$1.07 \\
+& Business 50\%& 77.54$\pm$0.96 & 79.18$\pm$1.64 & 80.50$\pm$1.59 & 80.70$\pm$2.04 & 77.38$\pm$0.87 & 81.47$\pm$1.32 & \textbf{83.22}$\pm$0.42 & 79.09$\pm$0.88 \\
+& IT 30\%      & 75.22$\pm$3.58 & \textbf{82.41}$\pm$1.31 & 80.99$\pm$0.86 & 77.27$\pm$1.89 & 76.57$\pm$3.11 & 82.27$\pm$1.28 & 81.66$\pm$1.15 & 81.55$\pm$2.02 \\
+& IT 50\%      & 63.38$\pm$5.04 & \textbf{79.65}$\pm$0.66 & 79.51$\pm$0.50 & 75.55$\pm$1.94 & 67.79$\pm$3.07 & 79.52$\pm$1.07 & 78.78$\pm$0.66 & 76.57$\pm$1.23 \\
+\midrule
+\multirow{5}{*}{MiniLM}
+& Clean        & 67.70$\pm$1.94 & \textbf{75.27}$\pm$0.72 & 72.79$\pm$0.53 & 73.63$\pm$1.72 & 67.63$\pm$1.90 & 75.19$\pm$0.58 & 74.92$\pm$0.69 & 71.62$\pm$1.42 \\
+& HR 50\%      & 67.71$\pm$1.89 & 73.88$\pm$0.94 & 70.82$\pm$1.21 & 73.50$\pm$0.92 & 67.57$\pm$1.88 & \textbf{73.96}$\pm$0.85 & 73.69$\pm$1.07 & 71.00$\pm$1.60 \\
+& Business 50\%& 65.57$\pm$1.70 & 69.74$\pm$0.68 & 67.38$\pm$1.63 & \textbf{70.28}$\pm$2.25 & 65.28$\pm$1.72 & 70.06$\pm$0.88 & 69.54$\pm$1.42 & 67.09$\pm$1.83 \\
+& IT 30\%      & 63.96$\pm$2.40 & 72.49$\pm$1.55 & 71.59$\pm$0.96 & 71.37$\pm$1.63 & 64.57$\pm$2.29 & 72.52$\pm$1.48 & \textbf{72.72}$\pm$1.30 & 69.91$\pm$2.45 \\
+& IT 50\%      & 57.93$\pm$2.00 & 69.32$\pm$1.81 & 69.50$\pm$1.35 & 68.77$\pm$1.39 & 60.00$\pm$1.86 & 69.67$\pm$1.75 & \textbf{70.06}$\pm$1.68 & 65.98$\pm$1.95 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Pre-Registered Follow-Up: Removing $n_k$}
+\label{sec:followup}
+Table~\ref{tab:hyp} reports the ten pre-registered primary tests, all on 50\% IT noise except H4. H1 is strongly supported (Fig.~\ref{fig:itcurve}). \caq{} ($\alpha^2$, no $n_k$) beats FedAvg by $+16.14$\pp{} on DistilBERT and $+11.74$\pp{} on MiniLM, winning on all 20 seed comparisons, whereas the original CA-FedAvg gained only 2.1--4.4\pp{} on the same seeds. For H3, \caq{} ties the median on both encoders and beats FLTrust on DistilBERT. H4 holds, since there is no detectable cost on clean data.
+
+The decisive result, however, is H2. The equal-weighting control matches \caq{} on DistilBERT ($-0.13$\pp{}, 5/5 seeds) and trails it by only $0.35$\pp{} on MiniLM. With three clients, $\alpha$ varies too little to move the weights far from $1/3$: the noisy IT client still receives 0.26 (DistilBERT) or 0.31 (MiniLM) under \caq{} (Fig.~\ref{fig:weights}). \textbf{Almost all of \caq{}'s gain is therefore due to removing count weighting, not to competency scoring.} Fig.~\ref{fig:itcurve} shows that the two rules coincide at every noise rate, and Table~\ref{tab:followup} gives the remaining conditions.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_noisy_weight.pdf}
+\caption{Final-round aggregation weight of the noisy IT client under 50\% symmetric noise (mean of 10 seeds). Rules that keep $n_k$ leave the noisy majority client in control.}
+\label{fig:weights}
+\end{figure}
+
+\subsection{Secondary Follow-Up Analyses (Not Pre-Registered as Primary)}
+The following comparisons are exploratory. Their $p$-values are uncorrected and are given only as descriptive evidence.
+
+\emph{Where competency adds value beyond equal weighting.} Quality weighting helps when equal weighting would give a noisy client \emph{more} than its data share. With 50\% noise on Business (13.9\% of the data, but $1/3$ of the weight under Uniform), \caq{}8 beats Uniform by $+4.04$\pp{} on DistilBERT (10/0 seeds) and \caq{} by $+2.29$\pp{} (10/0). In split8 with three shift-noisy IT clients, \caq{}8 beats Uniform by $+2.80$\pp{} on MiniLM (10/0).
+
+\emph{Where it costs accuracy.} The sharper $\alpha^8$ loses 0.5--0.9\pp{} against Uniform on DistilBERT in clean, IT-noise and split8 single-noisy-client conditions, because it concentrates weight on whichever client happens to score best on the anchor set. Dampening counts ($\sqrt{n_k}$, CA-D) lands between FedAvg and Uniform in every domain3 condition.
+
+\emph{Why equal weighting helps.} The training mixture (83\% IT) differs from the domain-balanced test sets. On clean DistilBERT, Uniform trades IT accuracy for HR and Business accuracy (IT 86.5$\to$84.7, HR 77.0$\to$83.5, Business 76.0$\to$80.6), consistent with a mixture-mismatch effect~\cite{mohri2019agnostic}. On MiniLM, however, Uniform improves all three domains, including IT (73.1$\to$84.5). It also exceeds the centralised model trained on pooled data (72.51 in the main study). This points to an additional averaging effect of the frozen-feature head that our design cannot isolate, so we do not claim that the mixture mismatch is the sole cause.
+
+\subsection{Generalisation Beyond the Controlled Test}
+No aggregation rule addresses shortcut reliance. Across all federated rules and conditions in both studies, mean OOD accuracy is 41.6--56.1\% and mean length-matched accuracy is 35.3--49.0\% (chance is 33.3\%), compared with 57.5--83.3\% on the controlled test. A single-seed pilot with full DistilBERT fine-tuning (5 rounds, learning rate $3{\times}10^{-5}$) reached 91.8--92.2\% on the controlled test but only 72.7--73.0\% OOD and 67.1--68.8\% length-matched, with differences between FedAvg, FedProx and CA-FedAvg below 0.4\pp{} on the controlled and OOD tests. As a single seed, this pilot supports no comparison between methods.
+
+%=====================================================================
+\section{Discussion}
+%=====================================================================
+\textbf{What competency scoring does and does not do.} The anchor-accuracy score is a reliable \emph{detector} of label-noisy clients: it falls monotonically with the noise rate, and it does so on both encoders. Turning detection into robustness, however, depends entirely on how the score is combined with sample counts. Multiplying by $n_k$ preserves the dominance of a large silo exactly when that silo is the problem. Removing $n_k$ fixes this, but in our three-client setting it makes the rule nearly equivalent to equal weighting.
+
+\textbf{Equal-weight controls should be standard.} Any FL method that departs from $n_k$ weighting changes two things at once: it reacts to client quality, and it changes the effective domain mixture. Without a uniform-weight control, the second effect is easily credited to the first. In our data the mixture change alone is worth 7--8\pp{} on clean MiniLM. We recommend reporting a uniform baseline whenever client sizes are unequal and the target distribution differs from the training mixture.
+
+\textbf{Designing a useful robustness term.} The perturbation-retention score $\beta$ failed for two reasons. The perturbations were too mild for an uncased encoder to notice, and robustness to input noise is conceptually unrelated to label noise. A future $\beta$ should use meaning-preserving but encoder-visible perturbations (for example, paraphrases), and should target a failure mode that plausibly differs between clients.
+
+\textbf{Practical guidance.} When one silo dominates the data and may be noisy, count-free rules (median, FLTrust, \caq{}, or plain equal weighting) are far safer than FedAvg or CA-FedAvg. When client sizes are more balanced (split8), the choice of rule matters less: within about 3\pp{} on DistilBERT, although FLTrust leads by up to 5.7\pp{} on MiniLM. Sharp quality weighting ($\alpha^8$) helps only when a small noisy client would otherwise be over-weighted.
+
+%=====================================================================
+\section{Limitations and Ethical Considerations}
+%=====================================================================
+\textbf{Proxy labels.} Labels encode how an answer was constructed, not expert judgements of competence. Results should not be read as evidence of real-world scoring validity, and the low OOD and length-matched accuracies show that the models still rely on surface cues.
+\textbf{Frozen encoders.} Only a head is trained, which makes the study affordable but may change how aggregation rules interact with full fine-tuning; the single-seed full fine-tuning pilot cannot settle this.
+\textbf{Scope.} We study one corpus, three domains, at most eight clients and synthetic label noise, with no adversarial clients. Domain assignment is heuristic. FLTrust and CA-FedAvg assume a labelled server set drawn from the target distribution.
+\textbf{Privacy.} Clients share model parameters only. We implement neither secure aggregation nor differential privacy, and anchor-based scoring lets the server evaluate each individual client model. Our accompanying prototype application also calls a third-party language-model API, so the privacy properties of the FL study do not extend to that system.
+\textbf{Ethics.} Automated scoring in hiring can encode and amplify bias~\cite{raghavan2020hiring}. Our models are research artefacts and are not suitable for decisions about real candidates.
+\textbf{Earlier results.} The preliminary results that motivated this work, described in the Introduction, contain the problems identified there and are superseded by this paper.
+
+%=====================================================================
+\section{Conclusion}
+%=====================================================================
+We evaluated competency-aware federated aggregation for interview-answer scoring under a leak-controlled protocol, with ten independent seeds, matched initialisation and full prediction-level verification. The original CA-FedAvg detects noisy clients through anchor accuracy, but its robustness term is uninformative and its sample-count factor prevents it from protecting the federation when the largest client is noisy. A pre-registered correction that removes the count factor improves on FedAvg by 12--16 points under heavy noise and matches the coordinate-wise median. An equal-weighting control shows, however, that this gain comes mostly from discarding count weighting. Competency weighting adds value mainly when a small noisy client would otherwise be over-weighted. We hope these results, and the released artefacts, help others evaluate client-weighting schemes with the controls they require.
+
+\section*{Data and Code Availability}
+The study script, frozen data protocol with hashes, per-run JSON logs, per-example predictions, pre-registration document and verification scripts are released in the public repository that accompanies this paper. Every reported number can be regenerated from these files.
+
+\section*{Acknowledgment}
+This work grew out of the FedInterviewAI final-year project at FAST-NUCES, Islamabad. Experiments were run on Google Colab.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

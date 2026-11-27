@@ -1,0 +1,32 @@
+{
+ "code_sha256": "c3ab3ea2490c0886db40498f96e3ddc45abbb04c87347646a5135bc2c287338e",
+ "suite": "core",
+ "seeds": [
+  42,
+  43,
+  44,
+  45,
+  46,
+  47,
+  48,
+  49,
+  50,
+  51
+ ],
+ "hp": {
+  "rounds": 10,
+  "local_epochs": 1,
+  "batch": 256,
+  "lr": 0.001,
+  "weight_decay": 0.01,
+  "hidden": 256,
+  "dropout": 0.1,
+  "fedprox_mu": 0.01,
+  "beta_eps": 1e-08,
+  "krum_f": 1,
+  "trim_frac": 0.2
+ },
+ "pool": "mean",
+ "backbones": "distilbert,minilm",
+ "limit": null
+}

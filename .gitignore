@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+emb/
+my_*/
+*.aux
+*.log
+*.blg
+*.out
+.ipynb_checkpoints/
