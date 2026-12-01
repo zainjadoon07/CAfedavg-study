@@ -2,7 +2,7 @@
 
 **A pre-registered diagnostic study of client weighting in federated interview-answer scoring**
 
-Zain Ul Abideen · FAST-NUCES, Islamabad · [Paper (PDF)](paper/paper.pdf)
+Zain ul Abdin Jadoon, Mohsin Khan, Muhammad Rizwan · FAST-NUCES, Islamabad · [Paper (PDF)](paper/paper.pdf)
 
 In federated learning (FL), several organisations train one shared model without sharing raw data. The standard method, **FedAvg**, weights each organisation (client) by **how much data it has**. If the largest client has badly labelled data, it drags everyone down.
 
@@ -145,8 +145,8 @@ The code is at `code/fedhead_study.py`: `retention()` and the competency block i
 ## Citation
 
 ```bibtex
-@misc{abideen2026cafedavg,
-  author = {Zain Ul Abideen},
+@misc{jadoon2026cafedavg,
+  author = {Zain ul Abdin Jadoon and Mohsin Khan and Muhammad Rizwan},
   title  = {When Does Competency-Aware Aggregation Help? A Pre-Registered Diagnostic Study of Client Weighting in Federated Interview-Answer Scoring},
   year   = {2026},
   note   = {Preprint}

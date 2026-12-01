@@ -22,7 +22,17 @@
 \title{When Does Competency-Aware Aggregation Help? A~Pre-Registered Diagnostic Study of Client Weighting in Federated Interview-Answer Scoring}
 
 \author{
-\IEEEauthorblockN{Zain Ul Abideen}
+\IEEEauthorblockN{Zain ul Abdin Jadoon}
+\IEEEauthorblockA{\textit{Department of Computer Science} \\
+\textit{FAST-NUCES}\\
+Islamabad, Pakistan}
+\and
+\IEEEauthorblockN{Mohsin Khan}
+\IEEEauthorblockA{\textit{Department of Computer Science} \\
+\textit{FAST-NUCES}\\
+Islamabad, Pakistan}
+\and
+\IEEEauthorblockN{Muhammad Rizwan}
 \IEEEauthorblockA{\textit{Department of Computer Science} \\
 \textit{FAST-NUCES}\\
 Islamabad, Pakistan}
@@ -379,10 +389,10 @@ No aggregation rule addresses shortcut reliance. Across all federated rules and 
 We evaluated competency-aware federated aggregation for interview-answer scoring under a leak-controlled protocol, with ten independent seeds, matched initialisation and full prediction-level verification. The original CA-FedAvg detects noisy clients through anchor accuracy, but its robustness term is uninformative and its sample-count factor prevents it from protecting the federation when the largest client is noisy. A pre-registered correction that removes the count factor improves on FedAvg by 12--16 points under heavy noise and matches the coordinate-wise median. An equal-weighting control shows, however, that this gain comes mostly from discarding count weighting. Competency weighting adds value mainly when a small noisy client would otherwise be over-weighted. We hope these results, and the released artefacts, help others evaluate client-weighting schemes with the controls they require.
 
 \section*{Data and Code Availability}
-The study script, frozen data protocol with hashes, per-run JSON logs, per-example predictions, pre-registration document and verification scripts are released in the public repository that accompanies this paper. Every reported number can be regenerated from these files.
+The study script, frozen data protocol with hashes, per-run JSON logs, per-example predictions, pre-registration document and verification scripts are publicly available at \url{https://github.com/zainjadoon07/CAfedavg-study}. Every reported number can be regenerated from these files.
 
 \section*{Acknowledgment}
-This work grew out of the FedInterviewAI final-year project at FAST-NUCES, Islamabad. Experiments were run on Google Colab.
+This work grew out of the FedInterviewAI final-year project at the Department of Computer Science, FAST-NUCES, Islamabad. Experiments were run on Google Colab.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}
